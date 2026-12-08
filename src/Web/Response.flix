@@ -1,6 +1,8 @@
 /// HTTP responses. Plain core: no Java import, no effect.
 pub mod Web.Response {
     use Util.Json.Json
+    use Util.Json.ToJson
+    use Util.Json.ToJson.toJson
     /// A response: status, content type, and body.
     /// Follows the standard library shape for HttpRequest /
     /// HttpResponse: a single-case enum holding a record.
@@ -40,6 +42,28 @@ pub mod Web.Response {
     /// 200 with a JSON value encoded as compact JSON.
     pub def jsonOf(value: Json): Response =
         mk(200, "application/json; charset=utf-8", Json.toCompactString(value))
+
+    /// 200 with `value` encoded through its ToJson instance.
+    pub def jsonOfValue(value: a): Response with ToJson[a] =
+        jsonOf(toJson(value))
+
+    /// 201 with `value` encoded through its ToJson instance.
+    pub def createdJsonOfValue(value: a): Response with ToJson[a] =
+        mk(201, "application/json; charset=utf-8", Json.toCompactString(toJson(value)))
+
+    /// A JSON error response with the given status and a body of the
+    /// form {"error": message}.
+    pub def errorJson(status: Int32, message: String): Response =
+        mk(status, "application/json; charset=utf-8",
+            Json.toCompactString(Json.JObject(Map.singleton("error", Json.JString(message)))))
+
+    /// 400 with a body of the form {"error": message}.
+    pub def badRequestJson(message: String): Response =
+        errorJson(400, message)
+
+    /// 415 Unsupported Media Type, as {"error": "..."}.
+    pub def unsupportedMediaType(): Response =
+        errorJson(415, "unsupported media type: expected application/json")
 
     /// 201 with a plain-text body.
     pub def created(body: String): Response =

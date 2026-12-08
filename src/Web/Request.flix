@@ -1,7 +1,10 @@
 /// HTTP requests. Plain core: no Java import, no effect.
 pub mod Web.Request {
     use Web.Method.Method
+    use Web.Response.Response
     use Util.Json.{Json, JsonError}
+    use Util.Json.FromJson
+    use Util.Json.FromJson.fromJson
 
     /// A request: method, path, query map, headers, path
     /// parameters (filled in by the router), and body.
@@ -61,6 +64,45 @@ pub mod Web.Request {
     /// Parses the request body as JSON.
     pub def jsonBody(r: Request): Result[JsonError, Json] =
         Json.parse(body(r))
+
+    /// Parses the body as JSON and decodes it to `a` through FromJson.
+    /// Parse and decode failures are both returned as Err.
+    pub def jsonDecode(r: Request): Result[JsonError, a] with FromJson[a] =
+        match jsonBody(r) {
+            case Ok(j) => fromJson(j)
+            case Err(e) => Err(e)
+        }
+
+    /// Returns the media type of the Content-Type header: lowercased,
+    /// without parameters such as `; charset=utf-8`. None if absent.
+    pub def mediaType(r: Request): Option[String] =
+        match header("Content-Type", r) {
+            case Some(ct) => match String.splitOn(substr = ";", ct) {
+                case m :: _ => Some(String.toLowerCase(String.trim(m)))
+                case Nil => None
+            }
+            case None => None
+        }
+
+    /// True if the Content-Type is application/json or a `+json` type
+    /// such as application/vnd.api+json (case-insensitive).
+    pub def isJson(r: Request): Bool =
+        match mediaType(r) {
+            case Some(m) => m == "application/json" or String.endsWith(suffix = "+json", m)
+            case None => false
+        }
+
+    /// Like `jsonDecode`, but also checks the Content-Type and returns a
+    /// ready-made error response on failure: 415 when the request is not
+    /// JSON, 400 with {"error": "..."} when parsing or decoding fails.
+    pub def jsonDecodeStrict(r: Request): Result[Response, a] with FromJson[a] =
+        if (not isJson(r))
+            Err(Web.Response.unsupportedMediaType())
+        else
+            match jsonDecode(r) {
+                case Ok(x) => Ok(x)
+                case Err(e) => Err(Web.Response.badRequestJson(ToString.toString(e)))
+            }
 
     /// Returns the path parameter `name`, or None if absent.
     pub def param(name: String, r: Request): Option[String] =

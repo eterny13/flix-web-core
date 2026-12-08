@@ -218,3 +218,131 @@ def testWithHeadersAndHeaderLookup(): Unit \ Assert =
     assertEq(expected = Some("a b"), Map.get("q", queryParams(r1)));
     assertEq(expected = Some("42"), Map.get("id", params(r1)));
     assertEq(expected = "alice", Web.Request.body(r1))
+
+def userReq(b: String): Request =
+    userReqCt("application/json", b)
+
+def userReqCt(ct: String, b: String): Request =
+    withHeaders(Map.singleton("Content-Type", ct :: Nil), mk(Post, "/users-json", Map.empty(), b))
+
+@Test
+def testJsonDecodeUser(): Unit \ Assert =
+    let r: Result[Util.Json.JsonError, Web.User.User] = Web.Request.jsonDecode(userReq("{\"name\":\"alice\",\"age\":30}"));
+    match r {
+        case Ok(u) => assertEq(expected = Web.User.mk("alice", 30), u)
+        case Err(_) => assertTrue(false)
+    }
+
+@Test
+def testJsonDecodeMissingKey(): Unit \ Assert =
+    let r: Result[Util.Json.JsonError, Web.User.User] = Web.Request.jsonDecode(userReq("{\"name\":\"alice\"}"));
+    match r {
+        case Err(e) => assertEq(expected = "missing key 'age'", ToString.toString(e))
+        case Ok(_) => assertTrue(false)
+    }
+
+@Test
+def testJsonDecodeTypeMismatch(): Unit \ Assert =
+    let r: Result[Util.Json.JsonError, Web.User.User] = Web.Request.jsonDecode(userReq("{\"name\":\"alice\",\"age\":\"x\"}"));
+    assertTrue(Result.isErr(r))
+
+@Test
+def testJsonDecodeMalformed(): Unit \ Assert =
+    let r: Result[Util.Json.JsonError, Web.User.User] = Web.Request.jsonDecode(userReq("{bad"));
+    assertTrue(Result.isErr(r))
+
+@Test
+def testJsonOfValue(): Unit \ Assert =
+    let res = Web.Response.jsonOfValue(Web.User.mk("alice", 30));
+    assertEq(expected = 200, status(res));
+    assertEq(expected = "application/json; charset=utf-8", contentType(res));
+    assertEq(expected = "{\"age\":30,\"name\":\"alice\"}", body(res))
+
+@Test
+def testCreatedJsonOfValue(): Unit \ Assert =
+    assertEq(expected = 201, status(Web.Response.createdJsonOfValue(Web.User.mk("a", 1))))
+
+@Test
+def testBadRequestJson(): Unit \ Assert =
+    let res = Web.Response.badRequestJson("oops");
+    assertEq(expected = 400, status(res));
+    assertEq(expected = "{\"error\":\"oops\"}", body(res))
+
+@Test
+def testRouterUsersJsonOk(): Unit \ Assert =
+    let res = handle(userReq("{\"name\":\"alice\",\"age\":30}"));
+    assertEq(expected = 201, status(res));
+    assertEq(expected = "{\"age\":30,\"name\":\"alice\"}", body(res))
+
+@Test
+def testRouterUsersJsonMissingKey(): Unit \ Assert =
+    let res = handle(userReq("{\"name\":\"alice\"}"));
+    assertEq(expected = 400, status(res));
+    assertEq(expected = "{\"error\":\"missing key 'age'\"}", body(res))
+
+@Test
+def testRouterUsersJsonMalformed(): Unit \ Assert =
+    assertEq(expected = 400, status(handle(userReq("{bad"))))
+
+@Test
+def testMediaTypeStripsParamsAndCase(): Unit \ Assert =
+    let r = userReqCt("Application/JSON; charset=UTF-8", "{}");
+    assertEq(expected = Some("application/json"), Web.Request.mediaType(r));
+    assertTrue(Web.Request.isJson(r))
+
+@Test
+def testIsJsonPlusJsonSuffix(): Unit \ Assert =
+    assertTrue(Web.Request.isJson(userReqCt("application/vnd.api+json", "{}")))
+
+@Test
+def testIsJsonRejectsOthers(): Unit \ Assert =
+    assertTrue(not Web.Request.isJson(userReqCt("text/plain", "{}")));
+    assertTrue(not Web.Request.isJson(userReqCt("application/jsonx", "{}")));
+    assertTrue(not Web.Request.isJson(mk(Post, "/x", Map.empty(), "{}")))
+
+@Test
+def testJsonDecodeStrictOk(): Unit \ Assert =
+    let r: Result[Response, Web.User.User] =
+        Web.Request.jsonDecodeStrict(userReqCt("application/json; charset=utf-8", "{\"name\":\"bob\",\"age\":7}"));
+    match r {
+        case Ok(u) => assertEq(expected = Web.User.mk("bob", 7), u)
+        case Err(_) => assertTrue(false)
+    }
+
+@Test
+def testJsonDecodeStrictWrongContentType(): Unit \ Assert =
+    let r: Result[Response, Web.User.User] =
+        Web.Request.jsonDecodeStrict(userReqCt("text/plain", "{\"name\":\"bob\",\"age\":7}"));
+    match r {
+        case Err(res) =>
+            assertEq(expected = 415, status(res));
+            assertEq(expected = "application/json; charset=utf-8", contentType(res))
+        case Ok(_) => assertTrue(false)
+    }
+
+@Test
+def testJsonDecodeStrictBadBody(): Unit \ Assert =
+    let r: Result[Response, Web.User.User] = Web.Request.jsonDecodeStrict(userReq("{\"name\":\"bob\"}"));
+    match r {
+        case Err(res) =>
+            assertEq(expected = 400, status(res));
+            assertEq(expected = "{\"error\":\"missing key 'age'\"}", body(res))
+        case Ok(_) => assertTrue(false)
+    }
+
+@Test
+def testRouterUsersJsonUnsupportedMediaType(): Unit \ Assert =
+    let res = handle(userReqCt("text/plain", "{\"name\":\"alice\",\"age\":30}"));
+    assertEq(expected = 415, status(res));
+    assertEq(expected = "{\"error\":\"unsupported media type: expected application/json\"}", body(res))
+
+@Test
+def testRouterUsersJsonNoContentType(): Unit \ Assert =
+    let res = handle(mk(Post, "/users-json", Map.empty(), "{\"name\":\"alice\",\"age\":30}"));
+    assertEq(expected = 415, status(res))
+
+@Test
+def testErrorJson(): Unit \ Assert =
+    let res = Web.Response.errorJson(418, "teapot");
+    assertEq(expected = 418, status(res));
+    assertEq(expected = "{\"error\":\"teapot\"}", body(res))
